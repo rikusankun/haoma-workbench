@@ -7,6 +7,7 @@ import pytest
 from PyQt6.QtWidgets import QApplication
 
 import customer_number_processor_single as app
+from ui.glass_window import _precheck_libraries
 from ui.stat_card import StatCard
 from ui.theme import COLORS
 
@@ -54,4 +55,15 @@ def test_wrapper_does_not_swallow_exceptions(qapp, tmp_path, monkeypatch):
     with pytest.raises(KeyError):
         window.verify_tab.verify_panel._show_statistics({})
     assert window._notion.cards["valid_numbers"].value_label.text() == "0"
+    window.close()
+
+
+def test_empty_libraries_log_a_warning(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "_LOG_DIR", str(tmp_path))
+    window = app.MainUI()
+    for edit in window.processing_tab.category_files.values():
+        edit.setText("")
+    _precheck_libraries("", "", "", window.processing_tab._log)
+    text = window.processing_tab.log_text.toPlainText()
+    assert "[警告] 三个分类库均未指定，本次处理将不会剔除任何号码，直接输出源文件！" in text
     window.close()

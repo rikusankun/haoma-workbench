@@ -53,6 +53,21 @@ class _Face(QWidget):
         super().mouseMoveEvent(event)
 
 
+def _precheck_libraries(valid: str, invalid: str, opened: str, log) -> None:
+    """Read-only warning. Does not decide whether processing continues."""
+    paths = (
+        ("有效触达库", valid),
+        ("无效触达库", invalid),
+        ("已开客库", opened),
+    )
+    missing = [name for name, path in paths if not str(path).strip()]
+    if len(missing) == 3:
+        log("[警告] 三个分类库均未指定，本次处理将不会剔除任何号码，直接输出源文件！")
+        return
+    for name in missing:
+        log(f"[警告] 未指定“{name}”路径，本次处理将【不会】剔除该库的号码！")
+
+
 def install_glass(window) -> None:
     legacy = window.takeCentralWidget()
     legacy.hide()
@@ -79,7 +94,18 @@ def install_glass(window) -> None:
     content.encoding_combo.blockSignals(False)
 
     content.pick_button.clicked.connect(window.processing_tab.select_source_file)
-    content.start_button.clicked.connect(window.processing_tab.start_processing)
+
+    def start_with_precheck() -> None:
+        files = window.processing_tab.category_files
+        _precheck_libraries(
+            files['valid_customers.txt'].text(),
+            files['invalid_customers.txt'].text(),
+            files['opened_customers.txt'].text(),
+            window.processing_tab._log,
+        )
+        window.processing_tab.start_processing()
+
+    content.start_button.clicked.connect(start_with_precheck)
 
     def sync_encoding(_index: int) -> None:
         data = content.encoding_combo.currentData()
