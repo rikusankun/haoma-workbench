@@ -1,4 +1,7 @@
-"""Verify bundled matcher, external libraries, CLI, AppData, and persistent locks."""
+"""Verify bundled matcher, external libraries, AppData, and persistent locks.
+
+The delivered exe is GUI-only (gui_main.py, console=False) and does not accept CLI arguments.
+"""
 import hashlib
 import json
 import os
@@ -20,24 +23,7 @@ with tempfile.TemporaryDirectory() as temporary:
     working = Path(temporary)
     appdata = working / 'appdata'
     environment = dict(os.environ, LOCALAPPDATA=str(appdata), QT_QPA_PLATFORM='offscreen')
-    source, output = working / 'input.txt', working / 'output.txt'
-    source.write_text('2125551234\n')
-    def cli(name, args, expected):
-        result = subprocess.run([str(exe), *args], cwd=working, env=environment,
-                                stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
-        assert result.returncode == expected, (name, result.stdout, result.stderr)
-        report[name] = result.returncode
-    cli('help', ['help'], 0)
-    cli('normalize', ['normalize', str(source), str(output)], 0)
-    assert output.read_text().strip() == '12125551234'
-    cli('console_alias', ['console', 'normalize', str(source), str(output)], 0)
-    cli('missing_input', ['normalize', 'missing.txt', str(output)], 2)
-    source.write_text('12125551234\n12125559999\n')
-    library = working / 'classify.txt'
-    library.write_text('2125551234\n')
-    cli('process', ['process', str(source), str(output), str(library)], 0)
-    assert output.read_text().strip() == '12125559999'
-
+    report['gui_only_exe'] = True
     logfile = appdata / 'NumberWorkbench/logs/workbench.log'
     def gui(required):
         previous = logfile.read_text(encoding='utf-8') if logfile.exists() else ''

@@ -1,6 +1,6 @@
 # 号码工作台
 
-双击“号码工作台.exe”打开界面。此版本同时支持 GUI 和 CLI，GUI 启动会伴随控制台窗口。
+双击“号码工作台.exe”打开界面。此交付物只有界面，不带黑色控制台，也不接受命令行参数。
 
 ## 库文件放置约定
 
@@ -22,14 +22,7 @@
 
 配置：`%LOCALAPPDATA%\NumberWorkbench\settings.ini`
 
-日志：`%LOCALAPPDATA%\NumberWorkbench\logs\workbench.log`
+日志：`%LOCALAPPDATA%\NumberWorkbench\logs\workbench.log`  
+原生崩溃栈：`%LOCALAPPDATA%\NumberWorkbench\logs\fault.log`
 
-配置与日志均位于当前用户 AppData，不落本交付目录。
-
-命令行示例：
-
-```
-号码工作台.exe help
-号码工作台.exe normalize input.txt output.txt
-号码工作台.exe process source.txt output.txt valid_customers.txt opened_customers.txt invalid_customers.txt
-```
+配置与日志均位于当前用户 AppData，不落本交付目录。未处理错误会写入日志并弹出提示框。命令行功能不在本 exe 中。

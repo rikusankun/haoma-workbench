@@ -174,7 +174,7 @@ def test_protected_core_and_existing_connections_unchanged():
     old_defs = {n.name: n for n in old.body if isinstance(n, (ast.ClassDef, ast.FunctionDef))}
     new_defs = {n.name: n for n in new.body if isinstance(n, (ast.ClassDef, ast.FunctionDef))}
     for name, definition in old_defs.items():
-        if name not in ('MainUI', 'ProcessingTab'):
+        if name not in ('MainUI', 'ProcessingTab', 'main'):
             assert ast.dump(definition) == ast.dump(new_defs[name]), name
     old_main = {n.name: n for n in old_defs['MainUI'].body if isinstance(n, ast.FunctionDef)}
     new_main = {n.name: n for n in new_defs['MainUI'].body if isinstance(n, ast.FunctionDef)}

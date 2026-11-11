@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
-from typing import Dict, Iterable, Optional, Tuple
+from typing import Dict, Iterable, NamedTuple, Optional, Tuple
 
 
 KINDS = ('invalid', 'opened', 'valid')
@@ -25,8 +25,7 @@ _PATTERNS = {kind: tuple((word, re.compile(r'(?<![a-z0-9])' + re.escape(word) +
                          for word in words) for kind, words in _KEYWORDS.items()}
 
 
-@dataclass(frozen=True)
-class NameMatch:
+class NameMatch(NamedTuple):
     kind: str
     exact: bool
     keyword: str
@@ -58,6 +57,14 @@ class ScanMessage:
 class ScanResult:
     matches: Dict[str, Optional[LibraryCandidate]]
     messages: Tuple[ScanMessage, ...]
+
+
+def _directory_scan_error(exc: OSError, directory: str) -> str:
+    if isinstance(exc, FileNotFoundError):
+        return f'扫描目录不存在：{directory}；{exc}'
+    if isinstance(exc, PermissionError):
+        return f'无权限扫描目录：{directory}；{exc}'
+    return f'扫描目录失败：{directory}；{exc}'
 
 
 def match_library_name(filename: str) -> Optional[NameMatch]:
@@ -122,12 +129,8 @@ def scan_library_directories(directories: Iterable[str]) -> ScanResult:
                     except OSError as exc:
                         messages.append(ScanMessage('warning',
                             f'候选不可读取（占用、权限或已消失），已跳过：{entry.path}；{exc}'))
-        except FileNotFoundError as exc:
-            messages.append(ScanMessage('warning', f'扫描目录不存在：{directory}；{exc}'))
-        except PermissionError as exc:
-            messages.append(ScanMessage('warning', f'无权限扫描目录：{directory}；{exc}'))
         except OSError as exc:
-            messages.append(ScanMessage('warning', f'扫描目录失败：{directory}；{exc}'))
+            messages.append(ScanMessage('warning', _directory_scan_error(exc, directory)))
         messages.append(ScanMessage('info',
             f'一级扫描结束：{directory}；优先级 {priority + 1}；可读候选 {count} 个；不进入子目录'))
 

@@ -27,12 +27,14 @@ DROP_BINARIES = ('Qt6Pdf', 'Qt6Svg', 'Qt6Network',
                  'qopensslbackend.dll', 'qschannelbackend.dll',
                  'qnetworklistmanager.dll')
 
+spec_dir = os.path.dirname(os.path.abspath(SPEC))
+
 a = Analysis(
-    ['D:/数据整理/TC/customer_number_processor_single.py'],
-    pathex=[],
+    [os.path.join(spec_dir, 'gui_main.py')],
+    pathex=[spec_dir],
     binaries=[],
     datas=[],
-    hiddenimports=[],
+    hiddenimports=['PyQt6.QtCore', 'PyQt6.QtGui', 'PyQt6.QtWidgets'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -54,10 +56,10 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=True,
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

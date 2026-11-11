@@ -1,0 +1,44 @@
+name: windows
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install
+        run: python -m pip install -r requirements-dev.txt
+      - name: Tests
+        run: python -m pytest -q
+      - name: Format
+        run: python -m black --check gui_main.py tests/test_journal_purge.py
+      - name: Imports
+        run: python -m isort --check-only gui_main.py tests/test_journal_purge.py
+      - name: Types
+        run: python -m mypy gui_main.py --follow-imports=skip
+      - name: Package
+        run: python -m PyInstaller --noconfirm "号码工作台.spec"
+      - name: Windowed exe
+        shell: pwsh
+        run: |
+          python -c @"
+          import pefile
+          from pathlib import Path
+          exe = Path('dist') / '号码工作台.exe'
+          assert exe.is_file(), exe
+          size = exe.stat().st_size
+          pe = pefile.PE(str(exe))
+          subsystem = pe.OPTIONAL_HEADER.Subsystem
+          print(f'exe_size_bytes={size}')
+          print(f'exe_subsystem={subsystem}')
+          assert subsystem == 2, subsystem
+          assert size < 80 * 1024 * 1024, size
+          "@

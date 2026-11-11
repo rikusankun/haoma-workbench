@@ -2,7 +2,7 @@
 
 *haoma-workbench*
 
-一个 Windows 桌面（GUI）与命令行（CLI）工具，用于手机号码文件的规范化、质量校验、分类与库匹配。GUI 与 CLI 共用一个入口 `customer_number_processor_single.py`，可打包为单文件 exe。
+号码工作台是无控制台桌面程序，用于手机号码的规范化、质量校验和库匹配。交付物只有 `gui_main.py` 打出的 exe，双击打开界面，不接受命令行。源码里的命令行分支留在 `customer_number_processor_single.py`，不进 exe，也不是产品形态。仓库不包含 FileShare Hub 那份毛玻璃原型。
 
 ## 项目说明
 
@@ -18,10 +18,10 @@ Python 3.10+，Windows。
 
 ```powershell
 python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 ```
 
-核心运行时依赖（会打进 exe）：`numpy`、`PyQt6`。
-开发/打包/文档依赖（不打进 exe）：`pytest`、`pytest-qt`、`black`、`isort`、`mypy`、`pyinstaller`、`sphinx`、`sphinx-rtd-theme`。
+`requirements.txt` 锁定运行时依赖（会打进 exe）：`numpy`、`PyQt6`。`requirements-dev.txt` 锁定测试、检查和打包依赖。
 
 ## 源码运行
 
@@ -56,15 +56,17 @@ python customer_number_processor_single.py build
 pyinstaller 号码工作台.spec
 ```
 
-构建使用当前解释器和脚本绝对路径，产物在执行构建时的当前目录 `dist` 下。GUI 和 CLI 共用一个带控制台的单文件 exe；双击 GUI 时会伴随控制台窗口。
+产物为 `dist/号码工作台.exe`（`console=False`）。双击只打开界面。命令行仍用源码入口 `python customer_number_processor_single.py ...`，不打进该 exe。排查打包问题时另用 `号码工作台-debug.spec`（带控制台，非交付物）。运行日志在 `%LOCALAPPDATA%\NumberWorkbench\logs\workbench.log`，原生崩溃栈在同目录 `fault.log`。
 
 ## 目录结构
 
 ```
 .
-├── customer_number_processor_single.py   # 主程序（GUI + CLI）
+├── customer_number_processor_single.py   # 主程序（GUI + CLI，源码）
+├── gui_main.py                           # 无控制台 exe 入口
 ├── library_matcher.py                    # 库文件匹配器（无 Qt 依赖，可单独测试）
-├── 号码工作台.spec                        # PyInstaller 打包配置
+├── 号码工作台.spec                        # 交付打包配置（console=False）
+├── 号码工作台-debug.spec                  # 排查用控制台构建，非交付物
 ├── requirements.txt                      # 依赖清单
 ├── benchmark_check.py                    # 百万行单一号码基准脚本
 ├── README.md
@@ -121,7 +123,7 @@ pyinstaller 号码工作台.spec
 
 进程内失败会尝试恢复旧文件；恢复失败明确报错，保留 JSON 清单及备份供再次恢复。恢复可重复执行。committed 清单只清理备份，不撤销成功结果。不要手动删除遗留 `.number-transaction-*.json` 或其引用的 `.bak` 文件。
 
-GUI 启动在后台扫描程序目录及当前工作目录；其他输出目录在下次写入前恢复，也可运行 `recover <目录>` 手动恢复。扫描依据事务清单，不根据孤立 `.bak` 猜测目标。
+GUI 启动在后台扫描程序目录及当前工作目录；其他输出目录在下次写入前恢复，也可运行 `recover <目录>` 手动恢复。扫描依据事务清单，不根据孤立 `.bak` 猜测目标。启动以及选择源文件时，会另外清理这些目录里超过 7 天、状态仍为 committed、且其 `.bak` 不被任何 pending 清单引用的事务清单和对应备份；pending 清单一律保留。清单没有 `created_at` 时用文件修改时间。当前写入路径还不会写入 `created_at`（该写入函数在保护基线内）。
 
 限制：这是可恢复的固定路径事务，不是整组输出同时原子可见。消费者可能在提交过程中观察到新旧混合；断电、介质损坏和目录元数据持久化仍不保证。需要整组崩溃一致性时应迁移到版本目录加单一版本指针（方案 B）。回滚也失败时需先解除文件占用或权限问题，再执行恢复。
 

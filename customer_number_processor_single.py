@@ -70,17 +70,59 @@ from library_matcher import scan_library_directories
 # ============================================================
 # 配置和日志
 # ============================================================
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
 logger = logging.getLogger(__name__)
 _LOG_DIR = os.path.join(os.environ.get('LOCALAPPDATA') or tempfile.gettempdir(), 'NumberWorkbench', 'logs')
+_LOG_FILE = os.path.join(_LOG_DIR, 'workbench.log')
 os.makedirs(_LOG_DIR, exist_ok=True)
-_file_log = RotatingFileHandler(os.path.join(_LOG_DIR, 'workbench.log'), maxBytes=5*1024*1024,
-                                backupCount=3, encoding='utf-8')
-_file_log.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
-logging.getLogger().addHandler(_file_log)
+
+
+class _NullStream:
+    """Windowed boot (console=False) leaves stdout/stderr as None; swallow writes."""
+
+    def write(self, data: str) -> int:
+        return len(data) if isinstance(data, str) else 0
+
+    def flush(self) -> None:
+        return None
+
+    def isatty(self) -> bool:
+        return False
+
+    def reconfigure(self, **_kwargs: Any) -> None:
+        return None
+
+
+def _guard_stdio() -> None:
+    if sys.stdout is None:
+        sys.stdout = _NullStream()  # type: ignore[assignment]
+    if sys.stderr is None:
+        sys.stderr = _NullStream()  # type: ignore[assignment]
+
+
+def _ensure_file_logging() -> None:
+    """File log always; a console stream handler only when stderr exists."""
+    _guard_stdio()
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    formatter = logging.Formatter('%(asctime)s %(levelname)s %(name)s: %(message)s')
+    abs_log = os.path.abspath(_LOG_FILE)
+    if not any(isinstance(handler, RotatingFileHandler)
+               and os.path.abspath(getattr(handler, 'baseFilename', '')) == abs_log
+               for handler in root.handlers):
+        file_handler = RotatingFileHandler(
+            _LOG_FILE, maxBytes=5 * 1024 * 1024, backupCount=3, encoding='utf-8')
+        file_handler.setFormatter(formatter)
+        root.addHandler(file_handler)
+    stream = sys.stderr
+    if stream is not None and not isinstance(stream, _NullStream) and not any(
+            type(handler) is logging.StreamHandler and getattr(handler, 'stream', None) is stream
+            for handler in root.handlers):
+        stream_handler = logging.StreamHandler(stream)
+        stream_handler.setFormatter(formatter)
+        root.addHandler(stream_handler)
+
+
+_ensure_file_logging()
 
 APP_NAME = "号码工作台"
 PROGRESS_CLASSIFY = 15
@@ -203,6 +245,120 @@ def recover_output_transactions(directory):
     for name in sorted(os.listdir(directory)):
         if name.startswith('.number-transaction-') and name.endswith('.json'):
             _recover_transaction(os.path.join(directory, name))
+
+
+_JOURNAL_RETENTION_DAYS = 7
+
+
+def _journal_created_at(path: str, document: dict) -> float:
+    created = document.get('created_at')
+    if isinstance(created, (int, float)):
+        return float(created)
+    if isinstance(created, str):
+        try:
+            return datetime.fromisoformat(created).timestamp()
+        except ValueError:
+            pass
+    return os.path.getmtime(path)
+
+
+def purge_expired_committed_journals(directory: str, max_age_days: int = _JOURNAL_RETENTION_DAYS,
+                                     now: Optional[float] = None) -> int:
+    """Drop committed journals (and their .bak files) older than max_age_days.
+
+    Pending journals are never removed. A backup named by any non-committed journal
+    in the same directory is left in place. The journal is read again immediately
+    before deletion and removed only when that read still says committed.
+    """
+    if not os.path.isdir(directory):
+        return 0
+    now = time.time() if now is None else now
+    try:
+        names = os.listdir(directory)
+    except OSError as exc:
+        logger.warning('无法扫描事务目录 %s: %s', directory, exc)
+        return 0
+    loaded = []
+    for name in names:
+        if not (name.startswith('.number-transaction-') and name.endswith('.json')):
+            continue
+        path = os.path.join(directory, name)
+        try:
+            with open(path, encoding='utf-8') as stream:
+                document = json.load(stream)
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning('跳过无法读取的事务清单 %s: %s', path, exc)
+            continue
+        if not isinstance(document, dict):
+            logger.warning('跳过格式异常的事务清单 %s', path)
+            continue
+        loaded.append((path, document))
+    directory_abs = os.path.abspath(directory)
+    protected_backups = set()
+    for _path, document in loaded:
+        if document.get('state') == 'committed':
+            continue
+        for entry in document.get('entries') or []:
+            backup = entry.get('backup') if isinstance(entry, dict) else None
+            if backup:
+                protected_backups.add(os.path.normcase(os.path.abspath(backup)))
+    cutoff = now - max_age_days * 86400
+    removed = 0
+    for path, document in loaded:
+        if document.get('state') != 'committed':
+            continue
+        try:
+            stamp = _journal_created_at(path, document)
+        except OSError as exc:
+            logger.warning('无法读取事务清单时间 %s: %s', path, exc)
+            continue
+        if stamp > cutoff:
+            continue
+        backups = []
+        blocked = False
+        for entry in document.get('entries') or []:
+            if not isinstance(entry, dict):
+                blocked = True
+                break
+            backup = entry.get('backup')
+            if not backup:
+                continue
+            abs_backup = os.path.abspath(backup)
+            if os.path.normcase(os.path.dirname(abs_backup)) != os.path.normcase(directory_abs):
+                blocked = True
+                break
+            if os.path.normcase(abs_backup) in protected_backups:
+                blocked = True
+                break
+            backups.append(abs_backup)
+        if blocked:
+            logger.info('保留事务清单（备份被占用、越界或清单不完整）：%s', path)
+            continue
+        try:
+            with open(path, encoding='utf-8') as stream:
+                confirm = json.load(stream)
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning('删除前复核失败，保留 %s: %s', path, exc)
+            continue
+        if not isinstance(confirm, dict) or confirm.get('state') != 'committed':
+            logger.info('删除前状态已不是 committed，保留 %s', path)
+            continue
+        try:
+            os.remove(path)
+        except OSError as exc:
+            logger.warning('无法删除事务清单 %s: %s', path, exc)
+            continue
+        removed += 1
+        logger.info('已清理过期 committed 清单：%s', path)
+        for backup in backups:
+            if not os.path.exists(backup):
+                continue
+            try:
+                os.remove(backup)
+                logger.info('已清理过期备份：%s', backup)
+            except OSError as exc:
+                logger.warning('无法删除备份 %s: %s', backup, exc)
+    return removed
 
 
 @contextmanager
@@ -1528,6 +1684,8 @@ class MainUI(QMainWindow):
         self._init_ui()
         self._load_settings()
         self.statusBar().showMessage("准备就绪")
+        from ui.glass_window import install_glass
+        install_glass(self)
     
     def _init_ui(self):
         """初始化界面"""
@@ -1746,6 +1904,8 @@ class ProcessingTab(QWidget):
         startup_directory = os.path.dirname(os.path.abspath(application_path))
         self._library_program_directory = startup_directory
         self._load_library_choices()
+        for journal_directory in (startup_directory, os.getcwd()):
+            purge_expired_committed_journals(journal_directory)
         recovery = RecoveryThread([startup_directory, os.getcwd()])
         self._track_worker(recovery)
         recovery.log.connect(self._log, Qt.ConnectionType.QueuedConnection)
@@ -2156,6 +2316,9 @@ class ProcessingTab(QWidget):
             self._update_cat_status(self.category_files[key])
 
     def _source_library_scan(self):
+        source = self.source_path_edit.text().strip()
+        if source:
+            purge_expired_committed_journals(os.path.dirname(os.path.abspath(source)) or '.')
         self.auto_detect_category_files(self.source_path_edit.text())
 
     def rescan_library_files(self):
@@ -2904,6 +3067,54 @@ def _dispatch_console() -> int:
     return command(args[1:])
 
 
+def install_excepthook() -> None:
+    """Log uncaught exceptions and show a dialog once a Qt application exists."""
+    def hook(exc_type, exc, tb) -> None:  # type: ignore[no-untyped-def]
+        logging.critical("未捕获异常", exc_info=(exc_type, exc, tb))
+        app = QApplication.instance()
+        if app is not None:
+            QMessageBox.critical(
+                None,
+                "程序错误",
+                f"发生未处理错误，日志已写入：\n{_LOG_FILE}\n\n{exc_type.__name__}: {exc}",
+            )
+        else:
+            sys.__excepthook__(exc_type, exc, tb)
+    sys.excepthook = hook
+
+
+def install_qt_message_handler() -> None:
+    from PyQt6.QtCore import QtMsgType, qInstallMessageHandler
+
+    levels = {
+        QtMsgType.QtDebugMsg: logging.DEBUG,
+        QtMsgType.QtInfoMsg: logging.INFO,
+        QtMsgType.QtWarningMsg: logging.WARNING,
+        QtMsgType.QtCriticalMsg: logging.ERROR,
+        QtMsgType.QtFatalMsg: logging.CRITICAL,
+    }
+
+    def handler(mode, _context, message) -> None:  # type: ignore[no-untyped-def]
+        logging.log(levels.get(mode, logging.INFO), "Qt: %s", message)
+
+    qInstallMessageHandler(handler)
+
+
+def launch_gui() -> None:
+    """Start the windowed UI. Does not parse CLI arguments."""
+    _guard_stdio()
+    _ensure_file_logging()
+    install_qt_message_handler()
+    install_excepthook()
+    logger.info("GUI 启动")
+    app = QApplication(sys.argv)
+    app.setStyle('Fusion')
+    app.setStyleSheet(StyleHelper.get_fluent_style())
+    window = MainUI()
+    window.show()
+    sys.exit(app.exec())
+
+
 def main() -> None:
     """主函数"""
     if len(sys.argv) > 1:
@@ -2917,12 +3128,7 @@ def main() -> None:
             print(f"错误：{exc}", file=sys.stderr)
             sys.exit(1)
         sys.exit(status)
-    app = QApplication(sys.argv)
-    app.setStyle('Fusion')
-    app.setStyleSheet(StyleHelper.get_fluent_style())
-    window = MainUI()
-    window.show()
-    sys.exit(app.exec())
+    launch_gui()
 
 
 if __name__ == '__main__':
